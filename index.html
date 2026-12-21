@@ -1,0 +1,68 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>MY IPTV</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;background:#090f1e;color:white;font-family:Arial,sans-serif}
+header{padding:22px;background:#111d35;text-align:center;border-bottom:2px solid #16c9a5}
+.logo{font-size:30px;font-weight:bold;color:#16c9a5}
+main{padding:18px;max-width:1000px;margin:auto}
+.hero{padding:25px;background:linear-gradient(120deg,#163a55,#174e49);border-radius:15px}
+nav{display:flex;gap:8px;flex-wrap:wrap;margin:20px 0}
+button{background:#1b2b49;color:white;border:0;padding:12px 18px;border-radius:9px}
+button.active{background:#16c9a5;color:#001a18}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(145px,1fr));gap:12px}
+.card{background:#14213a;padding:15px;border-radius:12px}
+.card button{width:100%;background:#16c9a5;color:#001a18}
+video{width:100%;margin-top:20px;background:#000}
+</style>
+</head>
+<body>
+<header><div class="logo">MY IPTV</div><div>عالم المشاهدة بين يديك</div></header>
+<main>
+<section class="hero">
+<h2>أهلاً بك في MY IPTV</h2>
+<p>قنواتك وأفلامك ومسلسلاتك في مكان واحد</p>
+</section>
+<nav>
+<button class="active" onclick="show('all',this)">الكل</button>
+<button onclick="show('live',this)">بث مباشر</button>
+<button onclick="show('movie',this)">أفلام</button>
+<button onclick="show('series',this)">مسلسلات</button>
+</nav>
+<p id="status">جاري الاتصال بقاعدة البيانات...</p>
+<div id="items" class="grid"></div>
+<video id="player" controls playsinline></video>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const SUPABASE_URL="https://xmydxoupnwezfdkymlzs.supabase.co";
+const SUPABASE_KEY="ضع_المفتاح_Publishable_هنا";
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+let content=[];
+async function load(){
+const {data,error}=await db.from('content')
+.select('id,title,kind,stream_url,poster_url')
+.eq('is_active',true).order('created_at',{ascending:false});
+if(error){document.getElementById('status').textContent='تعذر الاتصال بقاعدة البيانات';return;}
+content=data||[];
+document.getElementById('status').textContent='عدد المواد: '+content.length;
+render('all');
+}
+function render(kind){
+const list=kind==='all'?content:content.filter(x=>x.kind===kind);
+document.getElementById('items').innerHTML=list.map(x=>
+`<div class="card"><h3>${safe(x.title)}</h3><button onclick="play('${x.id}')">مشاهدة</button></div>`
+).join('')||'<p>لا يوجد محتوى حالياً</p>';
+}
+function safe(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+function show(kind,btn){document.querySelectorAll('nav button').forEach(b=>b.classList.remove('active'));btn.classList.add('active');render(kind);}
+function play(id){const item=content.find(x=>x.id===id);if(item){const p=document.getElementById('player');p.src=item.stream_url;p.play().catch(()=>{});}}
+load();
+</script>
+</body>
+</html>
