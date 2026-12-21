@@ -1,0 +1,109 @@
+
+<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>MY IPTV - الإدارة</title>
+<style>
+body{margin:0;background:#0b1020;color:white;font-family:Arial;padding:18px}
+main{max-width:800px;margin:auto}
+.box{background:#17243d;padding:18px;border-radius:14px;margin:15px 0}
+input,select,button{width:100%;padding:12px;margin:7px 0;border-radius:8px;border:0;box-sizing:border-box}
+button{background:#16c9a5;color:#001a18;font-weight:bold}
+.item{padding:12px;border-bottom:1px solid #35415b}
+.danger{background:#c83e53;color:white}
+</style>
+</head>
+<body>
+<main>
+<h1>MY IPTV - لوحة المالك</h1>
+<div class="box" id="login">
+<h2>تسجيل دخول المالك</h2>
+<input id="email" type="email" placeholder="البريد الإلكتروني">
+<input id="password" type="password" placeholder="كلمة المرور">
+<button onclick="login()">دخول</button>
+<p id="msg"></p>
+</div>
+<div id="panel" hidden>
+<div class="box">
+<h2>إضافة محتوى</h2>
+<input id="title" placeholder="اسم القناة أو الفيلم أو المسلسل">
+<select id="kind">
+<option value="live">بث مباشر</option>
+<option value="movie">فيلم</option>
+<option value="series">مسلسل</option>
+</select>
+<input id="url" placeholder="رابط التشغيل">
+<input id="poster" placeholder="رابط صورة اختياري">
+<input id="category" placeholder="التصنيف">
+<button onclick="add()">إضافة المحتوى</button>
+</div>
+<div class="box">
+<h2>المحتوى الحالي</h2>
+<div id="items"></div>
+</div>
+<button onclick="logout()">تسجيل الخروج</button>
+</div>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+<script>
+const db=supabase.createClient(
+"https://xmydxoupnwezfdkymlzs.supabase.co",
+"ضع_المفتاح_Publishable_هنا"
+);
+async function login(){
+const {error}=await db.auth.signInWithPassword({
+email:document.getElementById('email').value,
+password:document.getElementById('password').value
+});
+document.getElementById('msg').textContent=error?error.message:"تم تسجيل الدخول";
+if(!error)check();
+}
+async function check(){
+const {data}=await db.auth.getSession();
+if(!data.session)return;
+const {data:admin}=await db.from('admin_users').select('user_id').eq('user_id',data.session.user.id).maybeSingle();
+if(!admin){alert('هذا الحساب ليس حساب مالك');await logout();return;}
+document.getElementById('login').hidden=true;
+document.getElementById('panel').hidden=false;
+load();
+}
+async function add(){
+const title=document.getElementById('title').value.trim();
+const stream_url=document.getElementById('url').value.trim();
+if(!title||!stream_url){alert('أدخل الاسم والرابط');return;}
+const {error}=await db.from('content').insert({
+title,stream_url,
+kind:document.getElementById('kind').value,
+poster_url:document.getElementById('poster').value||null,
+category:document.getElementById('category').value||null,
+is_active:true
+});
+if(error)alert(error.message);
+else{alert('تمت الإضافة');load();}
+}
+async function load(){
+const {data,error}=await db.from('content').select('*').order('created_at',{ascending:false});
+if(error){alert(error.message);return;}
+document.getElementById('items').innerHTML=(data||[]).map(x=>
+`<div class="item"><b>${safe(x.title)}</b> — ${x.is_active?'منشور':'مخفي'}
+<button onclick="toggle('${x.id}',${x.is_active})">${x.is_active?'إخفاء':'نشر'}</button>
+<button class="danger" onclick="removeItem('${x.id}')">حذف</button></div>`
+).join('')||'لا يوجد محتوى';
+}
+function safe(s){return String(s||'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));}
+async function toggle(id,active){
+const {error}=await db.from('content').update({is_active:!active}).eq('id',id);
+if(error)alert(error.message);load();
+}
+async function removeItem(id){
+if(!confirm('تأكيد الحذف؟'))return;
+const {error}=await db.from('content').delete().eq('id',id);
+if(error)alert(error.message);load();
+}
+async function logout(){await db.auth.signOut();location.reload();}
+check();
+</script>
+</body>
+</html>
