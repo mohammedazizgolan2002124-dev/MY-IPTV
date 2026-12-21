@@ -3,15 +3,19 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>MY IPTV - الإدارة</title>
+<title>MY IPTV - لوحة المالك</title>
 <style>
 body{margin:0;background:#0b1020;color:white;font-family:Arial;padding:18px}
-main{max-width:800px;margin:auto}
+main{max-width:850px;margin:auto}
 .box{background:#17243d;padding:18px;border-radius:14px;margin:15px 0}
 input,select,button{width:100%;padding:12px;margin:7px 0;border-radius:8px;border:0;box-sizing:border-box}
-button{background:#16c9a5;color:#001a18;font-weight:bold}
-.item{padding:12px;border-bottom:1px solid #35415b}
+input,select{background:#fff;color:#111}
+button{background:#16c9a5;color:#001a18;font-weight:bold;cursor:pointer}
+.item{padding:12px;border-bottom:1px solid #35415b;overflow-wrap:anywhere}
 .danger{background:#c83e53;color:white}
+.secondary{background:#42618a;color:white}
+.note{color:#c6d4e8;font-size:14px;line-height:1.8}
+#status{white-space:pre-wrap;line-height:1.8}
 </style>
 </head>
 <body>
@@ -27,8 +31,32 @@ button{background:#16c9a5;color:#001a18;font-weight:bold}
 </div>
 
 <div id="panel" hidden>
+
 <div class="box">
-<h2>إضافة محتوى</h2>
+<h2>استيراد اشتراك M3U</h2>
+<p class="note">اختر ملف M3U من جهازك. سيتم استيراد القنوات تلقائياً.</p>
+<input id="m3uname" placeholder="اسم الاشتراك">
+<input id="m3ufile" type="file" accept=".m3u,.m3u8,.txt">
+<button onclick="importM3U()">استيراد ملف M3U</button>
+</div>
+
+<div class="box">
+<h2>استيراد اشتراك Xtream Codes</h2>
+<p class="note">أدخل بيانات الاشتراك التي حصلت عليها من مزود الخدمة.</p>
+<input id="xtname" placeholder="اسم الاشتراك">
+<input id="xtserver" placeholder="Server URL - مثال: http://server.com:8080">
+<input id="xtuser" placeholder="Username">
+<input id="xtpass" type="password" placeholder="Password">
+<button onclick="importXtream()">استيراد Xtream</button>
+</div>
+
+<div class="box">
+<h2>نتيجة الاستيراد</h2>
+<p id="status">بانتظار عملية الاستيراد</p>
+</div>
+
+<div class="box">
+<h2>إضافة محتوى يدوي</h2>
 <input id="title" placeholder="اسم القناة أو الفيلم أو المسلسل">
 <select id="kind">
 <option value="live">بث مباشر</option>
@@ -43,123 +71,234 @@ button{background:#16c9a5;color:#001a18;font-weight:bold}
 
 <div class="box">
 <h2>المحتوى الحالي</h2>
-<div id="items"></div>
+<div id="items">جاري التحميل...</div>
 </div>
 
-<button onclick="logout()">تسجيل الخروج</button>
+<button class="danger" onclick="logout()">تسجيل الخروج</button>
 </div>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
-
 <script>
-const SUPABASE_URL = "https://xmydxoupnwezfdkymlzs.supabase.co";
-const SUPABASE_KEY = "sb_publishable_8LvjbwWKQ63CTH03ROdA0w_azshvyOj";
+const SUPABASE_URL="https://xmydxoupnwezfdkymlzs.supabase.co";
+const SUPABASE_KEY="sb_publishable_8LvjbwWKQ63CTH03ROdA0w_azshvyOj";
+const IMPORT_URL=SUPABASE_URL+"/functions/v1/iptv-import";
 
-const db = supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+const db=supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+
+function message(text){
+ document.getElementById("status").textContent=text;
+}
 
 async function login(){
-const {error}=await db.auth.signInWithPassword({
-email:document.getElementById('email').value,
-password:document.getElementById('password').value
-});
-document.getElementById('msg').textContent=error?error.message:"تم تسجيل الدخول";
-if(!error)check();
+ const email=document.getElementById("email").value.trim();
+ const password=document.getElementById("password").value;
+
+ const {error}=await db.auth.signInWithPassword({email,password});
+ document.getElementById("msg").textContent=
+ error?error.message:"تم تسجيل الدخول";
+
+ if(!error)await check();
 }
 
 async function check(){
-const {data}=await db.auth.getSession();
-if(!data.session)return;
+ const {data}=await db.auth.getSession();
+ if(!data.session)return;
 
-const {data:admin}=await db.from('admin_users')
-.select('user_id')
-.eq('user_id',data.session.user.id)
-.maybeSingle();
+ const {data:admin,error}=await db.from("admin_users")
+ .select("user_id")
+ .eq("user_id",data.session.user.id)
+ .maybeSingle();
 
-if(!admin){
-alert('هذا الحساب ليس حساب مالك');
-await logout();
-return;
+ if(error || !admin){
+ alert("هذا الحساب ليس حساب مالك أو لا توجد صلاحية.");
+ await logout();
+ return;
+ }
+
+ document.getElementById("login").hidden=true;
+ document.getElementById("panel").hidden=false;
+ load();
 }
 
-document.getElementById('login').hidden=true;
-document.getElementById('panel').hidden=false;
-load();
+async function importRequest(payload){
+ const {data:{session}}=await db.auth.getSession();
+
+ if(!session){
+  alert("انتهت جلسة الدخول. سجل الدخول مجدداً.");
+  return;
+ }
+
+ message("جاري الاتصال بسيرفر الاستيراد...");
+
+ const response=await fetch(IMPORT_URL,{
+  method:"POST",
+  headers:{
+   "Content-Type":"application/json",
+   "Authorization":"Bearer "+session.access_token,
+   "apikey":SUPABASE_KEY
+  },
+  body:JSON.stringify(payload)
+ });
+
+ let result;
+ try{
+  result=await response.json();
+ }catch(e){
+  throw new Error("لم يصل رد صحيح من سيرفر الاستيراد");
+ }
+
+ if(!response.ok){
+  throw new Error(result.error||result.message||"فشل الاستيراد");
+ }
+
+ message(
+  "نجح الاستيراد!\n"+
+  "عدد العناصر: "+result.imported+"\n"+
+  "رقم المصدر: "+result.source_id
+ );
+
+ await load();
+}
+
+async function importM3U(){
+ try{
+  const file=document.getElementById("m3ufile").files[0];
+
+  if(!file){
+   alert("اختر ملف M3U أولاً");
+   return;
+  }
+
+  if(file.size>10*1024*1024){
+   alert("حجم الملف أكبر من 10 ميغابايت");
+   return;
+  }
+
+  const text=await file.text();
+
+  if(!text.trim().startsWith("#EXTM3U")){
+   alert("الملف ليس بصيغة M3U صحيحة");
+   return;
+  }
+
+  await importRequest({
+   type:"m3u",
+   name:document.getElementById("m3uname").value.trim()||file.name,
+   m3u_text:text
+  });
+
+  document.getElementById("m3ufile").value="";
+ }catch(e){
+  message("خطأ: "+e.message);
+ }
+}
+
+async function importXtream(){
+ const server=document.getElementById("xtserver").value.trim();
+ const username=document.getElementById("xtuser").value.trim();
+ const password=document.getElementById("xtpass").value;
+
+ if(!server||!username||!password){
+  alert("أكمل بيانات اشتراك Xtream");
+  return;
+ }
+
+ try{
+  await importRequest({
+   type:"xtream",
+   name:document.getElementById("xtname").value.trim()||"Xtream",
+   server,
+   username,
+   password
+  });
+
+  document.getElementById("xtpass").value="";
+ }catch(e){
+  message("خطأ: "+e.message);
+ }
 }
 
 async function add(){
-const title=document.getElementById('title').value.trim();
-const stream_url=document.getElementById('url').value.trim();
+ const title=document.getElementById("title").value.trim();
+ const stream_url=document.getElementById("url").value.trim();
 
-if(!title||!stream_url){
-alert('أدخل الاسم والرابط');
-return;
-}
+ if(!title||!stream_url){
+  alert("أدخل الاسم والرابط");
+  return;
+ }
 
-const {error}=await db.from('content').insert({
-title,
-stream_url,
-kind:document.getElementById('kind').value,
-poster_url:document.getElementById('poster').value||null,
-category:document.getElementById('category').value||null,
-is_active:true
-});
+ const {error}=await db.from("content").insert({
+  title,
+  stream_url,
+  kind:document.getElementById("kind").value,
+  poster_url:document.getElementById("poster").value||null,
+  category:document.getElementById("category").value||null,
+  is_active:true
+ });
 
-if(error)alert(error.message);
-else{
-alert('تمت الإضافة');
-document.getElementById('title').value='';
-document.getElementById('url').value='';
-document.getElementById('poster').value='';
-document.getElementById('category').value='';
-load();
-}
+ if(error){
+  alert(error.message);
+  return;
+ }
+
+ alert("تمت الإضافة");
+ document.getElementById("title").value="";
+ document.getElementById("url").value="";
+ document.getElementById("poster").value="";
+ document.getElementById("category").value="";
+ load();
 }
 
 async function load(){
-const {data,error}=await db.from('content')
-.select('*')
-.order('created_at',{ascending:false});
+ const {data,error}=await db.from("content")
+ .select("*")
+ .order("created_at",{ascending:false});
 
-if(error){
-alert(error.message);
-return;
-}
+ if(error){
+  document.getElementById("items").textContent=error.message;
+  return;
+ }
 
-document.getElementById('items').innerHTML=(data||[]).map(x=>
-`<div class="item">
-<b>${safe(x.title)}</b> — ${x.is_active?'منشور':'مخفي'}
-<button onclick="toggle('${x.id}',${x.is_active})">
-${x.is_active?'إخفاء':'نشر'}
-</button>
-<button class="danger" onclick="removeItem('${x.id}')">حذف</button>
-</div>`
-).join('')||'لا يوجد محتوى';
+ document.getElementById("items").innerHTML=(data||[]).map(x=>
+ `<div class="item">
+ <b>${safe(x.title)}</b><br>
+ النوع: ${safe(x.kind)}<br>
+ التصنيف: ${safe(x.category||"عام")}<br>
+ الحالة: ${x.is_active?"منشور":"مخفي"}
+ <button onclick="toggle('${x.id}',${x.is_active})">
+ ${x.is_active?"إخفاء":"نشر"}
+ </button>
+ <button class="danger" onclick="removeItem('${x.id}')">حذف</button>
+ </div>`
+ ).join("")||"لا يوجد محتوى";
 }
 
 function safe(s){
-return String(s||'').replace(/[&<>"']/g,c=>({
-'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
-}[c]));
+ return String(s||"").replace(/[&<>"']/g,c=>({
+ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"
+ }[c]));
 }
 
 async function toggle(id,active){
-const {error}=await db.from('content')
-.update({is_active:!active}).eq('id',id);
-if(error)alert(error.message);
-else load();
+ const {error}=await db.from("content")
+ .update({is_active:!active}).eq("id",id);
+
+ if(error)alert(error.message);
+ else load();
 }
 
 async function removeItem(id){
-if(!confirm('تأكيد الحذف؟'))return;
-const {error}=await db.from('content').delete().eq('id',id);
-if(error)alert(error.message);
-else load();
+ if(!confirm("تأكيد الحذف؟"))return;
+
+ const {error}=await db.from("content").delete().eq("id",id);
+ if(error)alert(error.message);
+ else load();
 }
 
 async function logout(){
-await db.auth.signOut();
-location.reload();
+ await db.auth.signOut();
+ location.reload();
 }
 
 check();
